@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Posture Wearable - Real-Time BLE</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #111827;
+      color: #f9fafb;
+      margin: 0;
+      padding: 24px;
+    }
+    .container {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    .status {
+      padding: 12px 16px;
+      border-radius: 10px;
+      background: #1f2937;
+      margin-bottom: 20px;
+      font-weight: 600;
+    }
+    .alert-on {
+      background: #7f1d1d;
+      color: #fecaca;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: #1f2937;
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .label {
+      font-size: 13px;
+      color: #9ca3af;
+      margin-bottom: 6px;
+    }
+    .value {
+      font-size: 28px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>Posture Monitor</h1>
+      <button id="connectBtn">Connect BLE</button>
+    </div>
+
+    <div id="statusBox" class="status">Status: Disconnected</div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="label">Forward Tilt</div>
+        <div id="tiltVal" class="value">0.0°</div>
+      </div>
+      <div class="card">
+        <div class="label">Slouch Count</div>
+        <div id="slouchVal" class="value">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Good Posture</div>
+        <div id="goodVal" class="value">0s</div>
+      </div>
+      <div class="card">
+        <div class="label">Poor Posture</div>
+        <div id="poorVal" class="value">0s</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const CHAR_UUID    = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+    const connectBtn = document.getElementById("connectBtn");
+    const statusBox  = document.getElementById("statusBox");
+    const tiltVal    = document.getElementById("tiltVal");
+    const slouchVal  = document.getElementById("slouchVal");
+    const goodVal    = document.getElementById("goodVal");
+    const poorVal    = document.getElementById("poorVal");
+
+    let bleDevice = null;
+    let rxChar = null;
+
+    function handleNotification(event) {
+      const raw = new TextDecoder().decode(event.target.value);
+      try {
+        const data = JSON.parse(raw);
+        tiltVal.textContent = `${Number(data.tilt).toFixed(1)}°`;
+        slouchVal.textContent = data.slouches;
+        goodVal.textContent = `${data.good}s`;
+        poorVal.textContent = `${data.poor}s`;
+
+        if (data.alert) {
+          statusBox.textContent = "Status: SLOUCH ALERT — Sit upright!";
+          statusBox.classList.add("alert-on");
+        } else {
+          statusBox.textContent = `Status: Connected (Baseline: ${Number(data.base).toFixed(1)}°)`;
+          statusBox.classList.remove("alert-on");
+        }
+      } catch (err) {
+        console.warn("Non-JSON packet:", raw);
+      }
+    }
+
+    async function connectBle() {
+      try {
+        if (!navigator.bluetooth) {
+          statusBox.textContent = "Status: Web Bluetooth not supported in this browser.";
+          return;
+        }
+
+        statusBox.textContent = "Status: Requesting ESP32C3-Posture...";
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ name: "ESP32C3-Posture" }],
+          optionalServices: [SERVICE_UUID]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          statusBox.textContent = "Status: Disconnected";
+          statusBox.classList.remove("alert-on");
+          connectBtn.textContent = "Connect BLE";
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        rxChar = await service.getCharacteristic(CHAR_UUID);
+
+        await rxChar.startNotifications();
+        rxChar.addEventListener("characteristicvaluechanged", handleNotification);
+
+        statusBox.textContent = "Status: Connected — Streaming live data";
+        connectBtn.textContent = "Connected";
+      } catch (err) {
+        statusBox.textContent = `Status: Connection failed (${err.message})`;
+      }
+    }
+
+    connectBtn.addEventListener("click", connectBle);
+  </script>
+</body>
+</html>
